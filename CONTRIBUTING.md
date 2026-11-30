@@ -18,7 +18,7 @@ Please keep examples generic and community-useful. Do not add private project de
 
 When changing skill docs or examples, preserve these rules:
 
-- Inspect first with `penpot_api_info` or `high_level_overview`; only guide setup when connection checks fail.
+- Inspect first with a trivial `execute_code` call (`penpot_api_info` and `high_level_overview` answer from static text and do not prove the plugin is connected); only guide setup when that check fails.
 - Follow READ -> PLAN -> WRITE -> VERIFY for Penpot modifications.
 - Keep `execute_code` writes small, usually 5-10 shape operations per call.
 - Never switch pages and write in the same `execute_code` call.
