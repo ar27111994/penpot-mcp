@@ -1,6 +1,6 @@
 ---
 name: penpot-mcp
-version: "1.6.0"
+version: "1.7.0"
 category: design
 tags: [penpot, mcp, design-system, prototyping, design-to-code, tokens, interactions]
 compatibility: claude-code, cursor, vscode, copilot, codex, windsurf, cline, amp, claude-desktop
@@ -63,6 +63,25 @@ npx @penpot/mcp@beta     # for beta/test environments
 - Click **Connect to MCP server** in plugin UI → keep plugin window open at all times
 - Client URL: `http://localhost:4401/mcp` (no auth; preferred for single-client setups)
 - SSE fallback: `http://localhost:4401/sse` (use when `/mcp` transport conflicts occur, or with `mcp-remote` for stdio-only clients)
+
+### Self-hosted Penpot (Docker, 2.17+)
+
+Since Penpot 2.17 the MCP server is its own container in the official `docker/images/docker-compose.yaml`:
+
+```yaml
+penpot-mcp:
+  image: "penpotapp/mcp:${PENPOT_VERSION}"
+  restart: always
+  networks:
+    - penpot
+```
+
+- `enable-mcp` ships in the default `PENPOT_FLAGS`, and the frontend declares `depends_on: penpot-mcp`. Its nginx proxies `/mcp` to that container, so the frontend will not come up while the upstream is missing.
+- The container publishes **no port** — reach it through the frontend: `<PENPOT_PUBLIC_URI>/mcp/stream`, which is `http://localhost:9001/mcp/stream` with the stock compose file. `/mcp/ws` (the plugin's websocket) is served next to it; legacy SSE was removed from the server in 2.19.
+- **A `?userToken=` key is still required.** The image starts the server as `node index.js --multi-user`, and multi-user forces remote mode, so authentication applies exactly as for hosted remote: generate the key under **Your account → Integrations → MCP Server** and use `http://localhost:9001/mcp/stream?userToken=YOUR_MCP_KEY`. Without it the setup looks healthy — the session initialises, the client reports connected and `high_level_overview` answers — but every tool that reaches the plugin fails with `No userToken found in session context. Multi-user mode requires authentication.`
+- **Upgrading an older self-hosted stack:** copy the `penpot-mcp` service into your compose file. Neither `npx @penpot/mcp` nor the old `localhost:4401` endpoint serves this setup.
+- Like Remote MCP, the server has no view of your file system, so `import_image` is unavailable — it gates file access on local mode, which multi-user rules out.
+- **Pin the image tag** (`PENPOT_VERSION=2.19.4`, never `latest`): `latest` has pointed at `main` dev builds whose nginx crashes without the MCP upstream, and an export can only be restored by the Penpot version that wrote it or a newer one.
 
 ### Client Config Snippets
 
@@ -138,6 +157,11 @@ npx -y mcp-remote http://localhost:4401/sse --allow-http
   fix #10960/#10962). Integrations that call the REST API need their own access token.
 - `No Penpot instance connected for user token` → the plugin is not connected (panel closed, or it
   connected and closed again) or the plugin's MCP key differs from the `userToken` in the client URL
+- `No userToken found in session context` while the client shows connected → self-hosted Docker server, URL missing `?userToken=`
+- After a Docker/host restart the client's `/mcp/stream` session rebuilds itself, but the plugin's
+  websocket in the browser stays dead → reload the Penpot tab, then **File → MCP Server → Connect**
+- A Claude Desktop custom connector runs through the vendor cloud and never reaches `localhost`; bridge a
+  local server with `npx -y mcp-remote <stream-url> --allow-http` as a stdio server instead
 
 ---
 
@@ -145,13 +169,13 @@ npx -y mcp-remote http://localhost:4401/sse --allow-http
 
 | Tool                  | Mode       | Description                                                         |
 | --------------------- | ---------- | ------------------------------------------------------------------- |
-| `high_level_overview` | Both       | Read overall file structure, pages, layers, components              |
+| `high_level_overview` | Both       | Static orientation text about the API and workflow (no file access) |
 | `penpot_api_info`     | Both       | Query Penpot plugin API documentation                               |
 | `execute_code`        | Both       | Run JavaScript in Penpot plugin context — primary read/write tool   |
 | `export_shape`        | Both       | Export shape as PNG/SVG (remote: limited; may fail with HTTP error) |
 | `import_image`        | Local only | Import image from local file path into design                       |
 
-> Remote MCP cannot import images from local paths. `export_shape` may fail with HTTP errors — always verify structurally via API rather than relying on export success.
+> Remote and self-hosted Docker MCP cannot import images from local paths — only the `npx` server sees your file system. `export_shape` may fail with HTTP errors — always verify structurally via API rather than relying on export success.
 
 `export_shape` takes `mode: "shape"` (default, the shape with descendants) or `mode: "fill"`, which
 exports the raw image used as the shape's fill (PNG only).
@@ -165,7 +189,24 @@ around the others.
 
 ### Check connection first (always)
 
-Before any setup steps, **call `penpot_api_info` or `high_level_overview` first**. If it succeeds, skip setup entirely.
+Before any setup steps, run a trivial `execute_code` (e.g. `return penpot.currentPage.name`). If it succeeds, skip setup entirely. **`high_level_overview` and `penpot_api_info` are not a connection test**: they answer from static docs on the server and succeed while the plugin is disconnected or the `userToken` is missing.
+
+### What MCP cannot reach — use the backend RPC
+
+`execute_code` is bounded by the plugin API, which only sees the file open in the connected tab. File-level and dashboard operations live in Penpot's backend RPC (`POST <PENPOT_URL>/api/main/methods/<command>`, JSON, header `Authorization: Token <access-token>` — a Penpot **access token**, not the MCP key). Reach for it instead of fighting the plugin API:
+
+| Need                                         | Plugin API / MCP                                  | Backend RPC command                                      |
+| -------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------- |
+| Restore point before a risky batch           | `file.saveVersion()` has timed out over the bridge | `create-file-snapshot` / `get-file-snapshots` / `restore-file-snapshot` |
+| Rename a file                                | `File.name` is read-only                          | `rename-file`                                            |
+| List teams, projects, files                  | only the open file                                | `get-teams`, `get-all-projects`, `get-project-files`     |
+| Publish a file as a shared library           | not available                                     | `set-file-shared`                                        |
+| Link / unlink a library to another file      | `connectLibrary()` (open file only)               | `link-file-to-library` / `unlink-file-from-library`      |
+| Back up / diff a whole file                  | not available                                     | `export-binfile` (SSE stream → ZIP of indented JSON)     |
+
+Parameters: `create-file-snapshot {fileId, label?}`, `get-file-snapshots {fileId}` (newest first; `createdBy` is `"user"` or `"system"`), `restore-file-snapshot {fileId, id}`, `rename-file {id, name}`, `set-file-shared {id, isShared}`, `link-file-to-library {fileId, libraryId}`.
+
+`restore-file-snapshot` replaces the live file, so confirm with the user first. The server first saves the current state as a `system` snapshot (kept only for the team's deletion delay), refuses with `file-modified` if the file changes mid-restore, and tells open clients `file-restored`. Disconnect the MCP plugin first and reconnect after the tab reloads. Commands and parameters: `penpot/penpot` → `backend/src/app/rpc/commands/*.clj` (`sv/defmethod ::<command>`, params in the `schema:` next to it, camelCase on the wire).
 
 ### Community plugin guardrails
 
@@ -178,7 +219,7 @@ Before any setup steps, **call `penpot_api_info` or `high_level_overview` first*
 
 ### JavaScript API
 
-`execute_code` runs JS against the Penpot plugin API. **Read `references/penpot-api-patterns.md` before any `execute_code` calls.** It covers the full API including tokens, library creation, page management, visual effects, storage, and idempotency helpers.
+`execute_code` runs JS against the Penpot plugin API. **Read `references/penpot-api-patterns.md` before any `execute_code` calls.** It covers the full API including tokens, library creation, page management, visual effects, storage, and idempotency helpers. `references/field-notes.md` lists pitfalls verified live on self-hosted 2.17–2.19.
 
 ---
 
@@ -323,6 +364,7 @@ Read the relevant reference before starting:
 - **Design system creation/audit** → `references/design-system-workflows.md`
 - **Design-to-code generation** → `references/design-to-code-workflows.md`
 - **Prototyping: flows, interactions, animations** → `references/prototyping-workflows.md`
+- **Verified pitfalls on self-hosted 2.17–2.19 (SVG import, component naming, partial state, timeouts)** → `references/field-notes.md` _(read before long import or rebuild sessions)_
 
 ### Quick reference: Common task prompts
 
@@ -432,7 +474,7 @@ and a drop shadow. Describe the values you'll use before applying."
 
 ## 8. Model Selection
 
-- Always use frontier models (Claude Sonnet/Opus, GPT-4o, Gemini Pro)
+- Use a current frontier model; avoid pinning model names, they go stale
 - VLM required for image-based tasks
 - More complex tasks → stronger model
 - Token-constrained workflows → apply RULESET block from §5
@@ -450,7 +492,9 @@ and a drop shadow. Describe the values you'll use before applying."
 | Large batches time out silently           | Max ~10 ops per call; verify after each                        |
 | Page switch is async                      | Never switch page and write in same call                       |
 | `export_shape` may fail with HTTP error   | Verify structurally via API; export is best-effort             |
-| Remote MCP can't read local file system   | Use local MCP for `import_image`                               |
+| Remote/Docker MCP can't read local files  | Use the `npx` local MCP for `import_image`                     |
+| Failed `execute_code` leaves partial state | Re-read the page and clean up before retrying; never retry blindly |
+| Bridge timeout (120 s) ≠ failure           | The write may still land; read state before repeating           |
 | Only one active MCP tab                   | Close other Penpot tabs before running agents                  |
 | `Error: Already connected to a transport` | Close other MCP clients; use `/sse` fallback if `/mcp` conflicts |
 | MCP key shown only once                   | Copy immediately; regenerate if lost                           |
@@ -459,7 +503,7 @@ and a drop shadow. Describe the values you'll use before applying."
 | Expired key blocks all connections        | Regenerate in Integrations; update all configs                 |
 | Chromium ≥142 blocks localhost            | Use Firefox, or allow local network explicitly                 |
 
-**Penpot plugin API (full detail → `references/penpot-api-patterns.md`):**
+**Penpot plugin API (full detail → `references/penpot-api-patterns.md`, live-verified pitfalls → `references/field-notes.md`):**
 
 | Gotcha                                              | Mitigation                                                                |
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

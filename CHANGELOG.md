@@ -2,6 +2,17 @@
 
 All notable changes to this community skill are documented here.
 
+## 1.7.0 - 2026-11-30
+
+- Self-hosted Docker setup (Penpot 2.17+): the MCP server runs as its own `penpotapp/mcp` container behind the frontend at `<PENPOT_PUBLIC_URI>/mcp/stream`; multi-user mode still requires `?userToken=`; no `import_image`; pin the image tag instead of `latest`.
+- Troubleshooting: `No userToken found in session context`, a dead plugin websocket after a restart, and Claude Desktop custom connectors that cannot reach `localhost` (bridge via `mcp-remote`).
+- Connection check: `high_level_overview` and `penpot_api_info` answer from static server text, so the check is now a trivial `execute_code` call (SKILL.md, `penpot-api-patterns.md` §1, CONTRIBUTING invariant).
+- New section "What MCP cannot reach — use the backend RPC": file snapshots, rename, team/project listing, shared libraries, library links, `export-binfile`, with parameters checked against `backend/src/app/rpc/commands/*.clj` at tag 2.19.4.
+- Gotcha rows for partial state after a failed `execute_code` and for bridge timeouts that still land.
+- `penpot-api-patterns.md`: cross-page `appendChild` throws on 2.17.2 (pixel-exact component workaround); `component.name` appends to the path, so set `path` and `name` separately.
+- New `references/field-notes.md`: pitfalls verified live on self-hosted 2.17–2.19 (bridge behaviour, tokens, library assets, SVG import, pages and files, drawing values, verification).
+- Model selection no longer names specific models.
+
 ## 1.6.0 - 2026-09-24
 
 - Updated for Penpot 2.16–2.18 (sources: `penpot/penpot` `CHANGES.md`, plugin types at tag `2.18.0`, the 2.18 MCP server's `high_level_overview` text):
