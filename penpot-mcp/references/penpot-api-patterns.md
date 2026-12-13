@@ -294,8 +294,9 @@ Move shapes through a temporary local component instead. It keeps every
 property, and nested component copies stay linked to their library components.
 Keep the page switches in their own calls and pass ids through `storage`.
 
-Before call 1, put the ids of the top-level shapes to move in `storage.moveIds`
-(about 10 per batch).
+Before call 1, put the ids of the top-level shapes to move in `storage.moveIds`.
+Move two shapes per batch: call 3 makes four to six writes per shape, and the
+skill keeps a call at about 10 writes.
 
 ```javascript
 // Call 1 (source page active): wrap each top-level shape in a temporary component.
@@ -327,8 +328,13 @@ return penpot.currentPage?.name;
 
 ```javascript
 // Call 3 (target page active): place a detached copy of each temporary component.
+// Safe to re-run after a partial failure: entries already placed are skipped.
 const results = [];
 for (const t of storage.transfer ?? []) {
+  if (t.newId && penpot.currentPage.getShapeById(t.newId)) {
+    results.push({ name: t.name, newId: t.newId, skipped: true });
+    continue;
+  }
   const component = penpot.library.local.components.find(
     (c) => c.id === t.componentId,
   );
