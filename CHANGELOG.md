@@ -2,6 +2,10 @@
 
 All notable changes to this community skill are documented here.
 
+## Unreleased
+
+- Fixed "Move shapes between pages": `targetPage.root.appendChild(shape)` throws `Cannot modify a page that is not currently active` on Penpot 2.19.5 with either page active. Replaced the snippet with a tested transfer through a temporary local component (six calls, page switches in their own calls), which keeps nested component copies linked.
+
 ## 1.6.0 - 2026-09-24
 
 - Updated for Penpot 2.16–2.18 (sources: `penpot/penpot` `CHANGES.md`, plugin types at tag `2.18.0`, the 2.18 MCP server's `high_level_overview` text):

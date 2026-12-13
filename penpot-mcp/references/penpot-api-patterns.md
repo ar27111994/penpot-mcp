@@ -191,6 +191,7 @@ Safe coordination pattern:
 | Text clips after `resize()`                 | ⚠️ Reset required         | Set `growType` after every `text.resize()`         |
 | Flex children order                         | ⚠️ Reversed               | For column: last inserted = visually top           |
 | Page switch + write in same call        | ❌ Writes to wrong page (≤ 2.16.x only) | Two calls: switch page, then write — fixed in Penpot 2.17.0 ([#10078](https://github.com/penpot/penpot/issues/10078)); two-call pattern still a safe defensive habit |
+| Cross-page `appendChild`                | ❌ Throws (tested on 2.19.5) | Transfer through a temporary component (see "Move shapes between pages") |
 | Large batch writes                          | ⚠️ Silent timeout/partial | Max ~10 ops per call; verify after                 |
 | `export_shape` HTTP error                   | ⚠️ Unreliable             | Verify structurally; don't rely on export          |
 | Library `fontSize`                          | ⚠️ Must be string         | `"16"` not `16` for library typographies           |
@@ -285,14 +286,113 @@ penpot.openPage(page.id); // or page id string
 
 ### Move shapes between pages
 
+There is no direct API. `targetPage.root.appendChild(shape)` throws
+`Cannot modify a page that is not currently active. Code: :appendChild` on
+Penpot 2.19.5, whether the source or the target page is active (tested with a
+board that contains a nested component copy and with a root-level text).
+Move shapes through a temporary local component instead. It keeps every
+property, and nested component copies stay linked to their library components.
+Keep the page switches in their own calls and pass ids through `storage`.
+
+Before call 1, put the ids of the top-level shapes to move in `storage.moveIds`
+(about 10 per batch).
+
 ```javascript
-// Access root of any page and append to it
-const targetPage = penpotUtils.getPageByName("Mobile");
-targetPage.root.appendChild(board); // moves board to that page's root
-// ⚠️ On Penpot ≤ 2.16.x, cross-page appendChild silently no-ops (same bug as
-// #10078, fixed in 2.17.0). On those versions, navigate with openPage() first
-// (separate call) and append on the then-current page root instead.
+// Call 1 (source page active): wrap each top-level shape in a temporary component.
+const page = penpot.currentPage;
+const shapes = (storage.moveIds ?? [])
+  .map((id) => page.getShapeById(id))
+  .filter(Boolean);
+const containsMain = (s) =>
+  s.isComponentMainInstance() ||
+  Boolean(penpotUtils.findShape((d) => d.isComponentMainInstance(), s));
+if (shapes.some(containsMain)) {
+  // Removing the temporary component in call 6 would delete that main component.
+  return { error: "A shape is or contains a main component" };
+}
+storage.transfer = shapes.map((s) => ({
+  sourceId: s.id,
+  name: s.name,
+  wrapped: s.type !== "board", // non-board shapes come back wrapped in a board
+  componentId: penpot.library.local.createComponent([s]).id,
+}));
+return storage.transfer;
 ```
+
+```javascript
+// Call 2: switch to the target page (no writes in this call).
+await penpot.openPage(penpotUtils.getPageByName("Target"));
+return penpot.currentPage?.name;
+```
+
+```javascript
+// Call 3 (target page active): place a detached copy of each temporary component.
+const results = [];
+for (const t of storage.transfer ?? []) {
+  const component = penpot.library.local.components.find(
+    (c) => c.id === t.componentId,
+  );
+  if (!component) {
+    results.push({ name: t.name, error: "temporary component missing" });
+    continue;
+  }
+  const copy = component.instance();
+  // Reparent at once: a copy created over an existing board becomes its child.
+  penpot.root.appendChild(copy);
+  copy.detach();
+  let moved = copy;
+  if (t.wrapped) {
+    moved = copy.children[0];
+    penpot.root.appendChild(moved);
+    copy.remove();
+  }
+  moved.name = t.name;
+  t.newId = moved.id;
+  results.push({ name: t.name, newId: moved.id });
+}
+return results;
+```
+
+```javascript
+// Call 4 (target page active, read-only): verify before removing anything.
+const page = penpot.currentPage;
+return (storage.transfer ?? []).map((t) => {
+  const s = t.newId ? page.getShapeById(t.newId) : null;
+  return {
+    name: t.name,
+    exists: Boolean(s),
+    atRoot: s?.parent?.id === page.root.id,
+    detached: s ? !s.isComponentInstance() : null,
+  };
+});
+```
+
+```javascript
+// Call 5: switch back to the source page (no writes in this call).
+await penpot.openPage(penpotUtils.getPageByName("Source"));
+return penpot.currentPage?.name;
+```
+
+```javascript
+// Call 6 (source page active): remove the temporary components. This also
+// deletes their main instances, the original shapes, which completes the move.
+const removed = [];
+for (const t of storage.transfer ?? []) {
+  const component = penpot.library.local.components.find(
+    (c) => c.id === t.componentId,
+  );
+  if (component) {
+    component.remove();
+    removed.push(t.name);
+  }
+}
+return removed;
+```
+
+The copies keep the original page coordinates; set `x`/`y` afterwards if needed.
+If something goes wrong after call 6, the removed components are listed in
+`penpot.library.local.deletedComponents`, and `component.restore()` brings an
+original back on the source page.
 
 ### idempotent ensurePage helper
 
