@@ -449,6 +449,7 @@ and a drop shadow. Describe the values you'll use before applying."
 | Write ops immediate — no undo via MCP     | Plan + describe before applying                                |
 | Large batches time out silently           | Max ~10 ops per call; verify after each                        |
 | Page switch is async                      | Never switch page and write in same call                       |
+| No direct cross-page move                 | `appendChild` into another page root throws; use the temporary-component transfer in `references/penpot-api-patterns.md` |
 | `export_shape` may fail with HTTP error   | Verify structurally via API; export is best-effort             |
 | Remote MCP can't read local file system   | Use local MCP for `import_image`                               |
 | Only one active MCP tab                   | Close other Penpot tabs before running agents                  |
