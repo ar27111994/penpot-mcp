@@ -32,13 +32,13 @@
 
 - Write for AI agents. Prefer direct, imperative, testable rules such as "Always", "Never", "Use when", and "Verify".
 - Keep instructions compact and scannable with headings, checklists, tables, and fenced examples. Move long explanations to reference files instead of expanding `SKILL.md`.
-- Preserve exact Penpot MCP tool names: `high_level_overview`, `penpot_api_info`, `execute_code`, `export_shape`, and `import_image`.
+- Preserve exact Penpot MCP tool names: `high_level_overview`, `penpot_api_info`, `execute_code`, `export_shape`, `import_image`, and `submit_feedback`.
 - Use deterministic examples: stable names, explicit input/output formats, compact JSON schemas, and clear pause or approval points.
 - When changing a rule or gotcha, search nearby docs for duplicated guidance and update related mentions so the skill does not contradict itself.
 
 ## Penpot MCP Invariants
 
-- Always inspect first with `penpot_api_info` or `high_level_overview`; only guide setup when the connection check fails.
+- Always check the connection first with a trivial `execute_code` call (`penpot_api_info` and `high_level_overview` answer from static text and do not prove the plugin is connected); only guide setup when that check fails.
 - Follow the read, plan, write, verify workflow for Penpot changes. Describe intended writes before applying them.
 - Keep writes in small batches, usually 5 to 10 shape operations per `execute_code` call, and verify structurally after each batch.
 - Never switch pages and write in the same `execute_code` call. Use one call for `penpot.openPage(...)`, then a separate call for writes.

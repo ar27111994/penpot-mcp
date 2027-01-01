@@ -29,10 +29,15 @@ Concrete JavaScript for `execute_code`, critical gotchas, font/typography constr
 
 ```javascript
 // execute_code
-return penpot.currentPage.name;
+return {
+  file: penpot.currentFile?.name ?? null,
+  page: penpot.currentPage?.name ?? null,
+};
 ```
 
 - Succeeds → server and plugin connected. Skip setup. Proceed to task.
+- `file: null` → the plugin is connected from the dashboard (2.20+, where the MCP plugin stays
+  active outside files). Ask the user to open the file, or open it through `penpotMgmt`.
 - `penpot_api_info` / `high_level_overview` are **not** a connection test: they answer from static
   server text while the plugin is disconnected or the `userToken` is missing.
 - Fails → ask: "The Penpot MCP server doesn't appear connected. Is it running? I can help troubleshoot or guide setup."
@@ -297,8 +302,6 @@ targetPage.root.appendChild(board); // moves board to that page's root
 // (separate call) and append on the then-current page root instead.
 ```
 
-> ⚠️ **Observed on a self-hosted 2.17.2: cross-page `appendChild` throws** `Cannot modify a page that is not currently active`, in both directions. If the target page is active, the source page is inactive, and only one page can be active at a time. Probe it once on your version before you rely on it. The workaround for **components** is pixel-exact because nothing goes through SVG. On the active **target** page: `const inst = comp.instance(); inst.detach(); const c = penpot.library.local.createComponent([inst]);` then set `c.path` / `c.name` again. Afterwards remove the old page (`page.remove()` also drops the old main instances). Plain shapes: rebuild them on the target page.
-
 ### idempotent ensurePage helper
 
 ```javascript
@@ -421,7 +424,7 @@ const component = penpot.library.local.createComponent([clone]);
 component.name = "category/component/variant";
 ```
 
-> ⚠️ **Set `path` and `name` separately when re-running or renaming.** Observed on 2.17.2: assigning `"a/b/c"` to `component.name` on an existing component **appends** to the current path, and running it twice gives `a / b / a / b / c`. Use `component.path = "category/component"; component.name = "variant";` (the read-back adds spaces around separators: `"category / component"`). `createComponent([shape])` also prefixes the component path onto the main shape's name, so check `shape.name` afterwards. Renaming a component renames its main instance too. Reach a component from a shape with `shape.component()`, not by matching names mid-cleanup. `LibraryComponent.remove()` / `duplicate()` exist in the 2.19 types but not in 2.17. On older versions, deleting the page that holds the main instance is the only way to drop a component.
+> ⚠️ **Set `path` and `name` separately when re-running or renaming.** Observed on 2.17.2: assigning `"a/b/c"` to `component.name` on an existing component **appends** to the current path, and running it twice gives `a / b / a / b / c`. Use `component.path = "category/component"; component.name = "variant";` (the read-back adds spaces around separators: `"category / component"`). `createComponent([shape])` also prefixes the component path onto the main shape's name, so check `shape.name` afterwards. Renaming a component renames its main instance too. Reach a component from a shape with `shape.component()`, not by matching names mid-cleanup. `LibraryComponent.duplicate()`, `restore()` and `Library.deletedComponents` arrived in 2.19 (plugin API 1.6.0). `LibraryComponent.remove()` already worked at runtime on 2.17 and 2.18, where the types did not declare it yet.
 
 ### Variants and component overrides (Penpot 2.16–2.18)
 
@@ -1125,11 +1128,12 @@ const allBoards = penpotUtils.findShapes(
   penpot.root,
 );
 const allBoardNames = new Set(allBoards.map((b) => b.name));
-// execute_code has no documented API to enumerate OTHER pages, so this audit
-// is scoped to the current page. If some interactions legitimately target
-// boards on other pages (read their names on that page first), list
-// them here so they aren't flagged as broken.
-const otherPageBoardNames = [];
+// Interactions may target boards on other pages. Reads work on every page
+// (only writes need the active page), so collect those board names too and
+// don't flag them as broken.
+const otherPageBoardNames = penpot.currentFile.pages
+  .filter((p) => p.id !== penpot.currentPage.id)
+  .flatMap((p) => p.findShapes({ type: "board" }).map((b) => b.name));
 const knownBoardNames = new Set([...allBoardNames, ...otherPageBoardNames]);
 
 // Accessibility checks

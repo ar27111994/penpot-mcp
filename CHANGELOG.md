@@ -2,15 +2,19 @@
 
 All notable changes to this community skill are documented here.
 
-## 1.7.0 - 2026-11-30
+## 1.7.0 - 2027-01-01
 
-- Self-hosted Docker setup (Penpot 2.17+): the MCP server runs as its own `penpotapp/mcp` container behind the frontend at `<PENPOT_PUBLIC_URI>/mcp/stream`; multi-user mode still requires `?userToken=`; no `import_image`; pin the image tag instead of `latest`.
-- Troubleshooting: `No userToken found in session context`, a dead plugin websocket after a restart, and Claude Desktop custom connectors that cannot reach `localhost` (bridge via `mcp-remote`).
-- Connection check: `high_level_overview` and `penpot_api_info` answer from static server text, so the check is now a trivial `execute_code` call (SKILL.md, `penpot-api-patterns.md` §1, CONTRIBUTING invariant).
-- New section "What MCP cannot reach — use the backend RPC": file snapshots, rename, team/project listing, shared libraries, library links, `export-binfile`, with parameters checked against `backend/src/app/rpc/commands/*.clj` at tag 2.19.4.
-- Gotcha rows for partial state after a failed `execute_code` and for bridge timeouts that still land.
-- `penpot-api-patterns.md`: cross-page `appendChild` throws on 2.17.2 (pixel-exact component workaround); `component.name` appends to the path, so set `path` and `name` separately.
-- New `references/field-notes.md`: pitfalls verified live on self-hosted 2.17–2.19 (bridge behaviour, tokens, library assets, SVG import, pages and files, drawing values, verification).
+Checked against the official `penpot/penpot` `CHANGES.md` and `plugins/CHANGELOG.md` up to Penpot 2.20.2, and against the MCP server, plugin runtime and backend source at the matching tags.
+
+- Self-hosted Docker setup: the official compose file has shipped the MCP server as its own `penpotapp/mcp` container since 2.15.1, reached behind the frontend at `<PENPOT_PUBLIC_URI>/mcp/stream`; multi-user mode still requires a user token (`?userToken=`, or since 2.20 an `Authorization: Bearer` header; OAuth only with `PENPOT_MCP_AUTH_URI`); no `import_image`; `submit_feedback` only with `PENPOT_MCP_BACKEND_URI`; pin the image tag to your Penpot version instead of `latest`.
+- Transport and setup updated for 2.19–2.20: the legacy SSE transport and the `/sse` endpoints are gone since 2.19, so every `/sse` fallback (local URL, Claude Desktop `mcp-remote` bridge, troubleshooting rows) now points at `/mcp`; `npx -y @penpot/mcp@latest` replaces the `@beta` tag, which npm does not carry, with a note on pinning the major.minor of an older Penpot; local 2.20 servers check `Host`/`Origin` (`PENPOT_MCP_ALLOWED_HOSTS`); 2.20 accepts several connected tabs through `sessionId`.
+- Troubleshooting: `No userToken found in session context`, a dead plugin websocket after a restart (2.17–2.19; the 2.20 plugin reconnects), HTTP 403 from the 2.20 host check, the 2.20 plugin refusing an older Penpot, and Claude Desktop custom connectors that cannot reach `localhost` (bridge via `mcp-remote`).
+- Connection check: `high_level_overview` and `penpot_api_info` answer from static server text, so the check is now a trivial, null-safe `execute_code` call (SKILL.md, `penpot-api-patterns.md` §1, CONTRIBUTING, Copilot instructions and the PR template).
+- Tools: `submit_feedback` (2.20+) added to the tool table and the conditional-registration note (four tools on a remote team server, or five).
+- New section on what the plugin API cannot reach: `penpotMgmt` in `execute_code` on 2.20+ (teams, projects, files, rename, share as library, open another file), and the backend RPC for file snapshots, rename, listing, shared libraries, library links and backups, with parameters checked against `backend/src/app/rpc/commands/*.clj` at tags 2.19.4 and 2.20.2. It documents the `enable-access-tokens` flag self-hosted instances need, the `export-binfile` event stream (the final `end` event carries a temporary asset URL) and its `detach-libraries` default, the 2.20 export job API (arguments nested under `params`), the operator snapshot quotas, and the `fileId` the 2.20 snapshot commands require.
+- Gotcha rows for partial state after a failed `execute_code`, bridge timeouts that still land, and 2.20's save confirmation (a failed or rolled-back save fails the call).
+- `penpot-api-patterns.md`: `component.name` appends to the path, so set `path` and `name` separately; `duplicate()`, `restore()` and `deletedComponents` arrived in 2.19 while `remove()` already worked at runtime on 2.17–2.18; the interaction audit reads board names on other pages instead of claiming it cannot.
+- New `references/field-notes.md`: pitfalls verified live on self-hosted 2.17–2.19 (bridge behaviour, tokens, library assets, SVG import, pages and files, drawing values, verification), each marked where a later release changed it.
 - Model selection no longer names specific models.
 
 ## 1.6.0 - 2026-09-24

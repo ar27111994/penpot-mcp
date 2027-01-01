@@ -12,7 +12,7 @@
 
 ## Penpot MCP safety checklist
 
-- [ ] I preserved inspect-first guidance (`penpot_api_info` / `high_level_overview`).
+- [ ] I preserved inspect-first guidance (a trivial `execute_code` connection check before setup).
 - [ ] I preserved READ -> PLAN -> WRITE -> VERIFY guidance for modifications.
 - [ ] I kept write examples small and batched.
 - [ ] I avoided switching pages and writing in the same `execute_code` example.

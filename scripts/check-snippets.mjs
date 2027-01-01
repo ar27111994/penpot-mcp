@@ -9,6 +9,7 @@ const markdownFiles = [
   "penpot-mcp/references/design-system-workflows.md",
   "penpot-mcp/references/design-to-code-workflows.md",
   "penpot-mcp/references/prototyping-workflows.md",
+  "penpot-mcp/references/field-notes.md",
 ];
 const failures = [];
 
