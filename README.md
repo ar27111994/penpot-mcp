@@ -66,7 +66,7 @@ Built directly from the [official Penpot MCP documentation](https://help.penpot.
 Key differences:
 
 - ✅ Covers **Remote MCP** and all major MCP client configs (Cursor, Claude Code, VS Code, Codex, Claude Desktop)
-- ✅ `npx @penpot/mcp@stable` — not the outdated `git clone` approach
+- ✅ `npx -y @penpot/mcp@latest` (the current release; pin the major.minor for an older self-hosted Penpot) — not the outdated `git clone` approach
 - ✅ Correct VS Code config: `.vscode/mcp.json` with a top-level `servers` object
 - ✅ Full **interactions & animations** API (`addInteraction`, all triggers/actions/animations)
 - ✅ **Font/typography constraints** from real-world production use

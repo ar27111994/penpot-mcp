@@ -513,7 +513,7 @@ and a drop shadow. Describe the values you'll use before applying."
 | Remote/Docker MCP can't read local files  | Use the `npx` local MCP for `import_image`                     |
 | Failed `execute_code` leaves partial state | Re-read the page and clean up before retrying; never retry blindly |
 | Bridge timeout (120 s) ≠ failure           | The write may still land; read state before repeating (`PENPOT_MCP_TOOL_TIMEOUT_S`; the 2.20 layout and save waits count against it) |
-| 2.20+: a failed or rolled-back save fails the call | Treat the call as not applied; re-read the affected pages before redoing it |
+| 2.20+: a failed save fails the call | Rolled back: the changes were undone (a rollback can also undo later changes to the file); re-read the pages, redo what is missing, and stop if the same changes are rejected again. Save timeout or "keeps retrying": not confirmed, so the outcome is unknown; wait until calls succeed again, re-read the affected pages, and redo only what is missing. "Changes could not be saved": every call fails, reads included, until the user reopens the file |
 | One MCP tab (≤ 2.19)                      | Close other Penpot tabs before running agents; on 2.20+ pass the `sessionId` the tools ask for when several tabs are connected |
 | `Error: Already connected to a transport` (< 2.15) | Close other MCP clients; `/sse` is gone since 2.19    |
 | MCP key shown only once                   | Copy immediately; regenerate if lost                           |
