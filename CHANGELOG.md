@@ -2,6 +2,10 @@
 
 All notable changes to this community skill are documented here.
 
+## Unreleased
+
+- Fixed "Move shapes between pages": `targetPage.root.appendChild(shape)` throws `Cannot modify a page that is not currently active` with either page active. This is by design since Penpot 2.17.0 (plugin API 1.5.0 rejects changes to an inactive page, and `appendChild` checks both pages); on ≤ 2.16.x the call silently did nothing. Replaced the snippet with a transfer through a temporary local component (a queue call once per move, then six calls per batch, page switches in their own calls, one shape per batch, call 3 safe to re-run), which keeps nested component copies linked. Tested live on 2.19.5 before the review fixes, which are checked against the plugin runtime source; review fixes: it rejects unknown and nested ids, records each entry as it is created, restores the source position (`instance()` places copies at (0, 0)) and the stacking order across batches (the queue is bottom first), unwraps component-copy boards that `createComponent` wraps, refuses a new batch while the previous one is unfinished, replaces a half-placed copy on a re-run, removes an original only when call 4 verified its placement and the copy still exists, and reports lost `storage` state. Recovery through `deletedComponents` / `restore()` needs Penpot 2.19.0+. Also corrected the `storage` notes here and in the SKILL.md gotcha table: `storage` lives in the MCP plugin of the tab, so a tab or plugin reload empties it, not a server restart as such (the 2.20 plugin reconnects and keeps it).
+
 ## 1.6.0 - 2026-09-24
 
 - Updated for Penpot 2.16–2.18 (sources: `penpot/penpot` `CHANGES.md`, plugin types at tag `2.18.0`, the 2.18 MCP server's `high_level_overview` text):
