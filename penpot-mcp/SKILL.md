@@ -449,7 +449,7 @@ and a drop shadow. Describe the values you'll use before applying."
 | Write ops immediate — no undo via MCP     | Plan + describe before applying                                |
 | Large batches time out silently           | Max ~10 ops per call; verify after each                        |
 | Page switch is async                      | Never switch page and write in same call                       |
-| No direct cross-page move                 | `appendChild` into another page root throws; use the temporary-component transfer in `references/penpot-api-patterns.md` |
+| No direct cross-page move                 | `appendChild` into another page's root throws (2.17+); use the temporary-component transfer in `references/penpot-api-patterns.md` |
 | `export_shape` may fail with HTTP error   | Verify structurally via API; export is best-effort             |
 | Remote MCP can't read local file system   | Use local MCP for `import_image`                               |
 | Only one active MCP tab                   | Close other Penpot tabs before running agents                  |
@@ -477,7 +477,7 @@ and a drop shadow. Describe the values you'll use before applying."
 | `shape.blurs` is an array                           | `shape.blurs = [{ type: 'layer-blur', value: 20 }]`                       |
 | Shadow color format                                 | `{ color: '#hex', opacity: 0.15 }` not `{r,g,b,a}`                        |
 | Typography `fontId` stays stale                     | Known API limitation; rendered layers use correct ID                      |
-| `storage` resets on server restart                  | Always use a fallback value when reading                                  |
+| `storage` empties on a tab or plugin reload         | Check for missing state; use a fallback value when reading                |
 | `Page.findShapes()` takes criteria object           | `page.findShapes({ type: 'board' })` not a predicate                      |
 | `createComponent` wraps an array                    | `createComponent([shape])` not `createComponent(shape)`                   |
 | `penpot.fonts.findByName` matches by substring (penpot-ai-kit, unverified here)                 | `"Roboto"` can return `"Roboto Mono"`: filter `penpot.fonts.all` by exact `name`                                                                     |

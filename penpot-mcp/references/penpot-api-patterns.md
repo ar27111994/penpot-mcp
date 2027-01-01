@@ -191,7 +191,7 @@ Safe coordination pattern:
 | Text clips after `resize()`                 | ⚠️ Reset required         | Set `growType` after every `text.resize()`         |
 | Flex children order                         | ⚠️ Reversed               | For column: last inserted = visually top           |
 | Page switch + write in same call        | ❌ Writes to wrong page (≤ 2.16.x only) | Two calls: switch page, then write — fixed in Penpot 2.17.0 ([#10078](https://github.com/penpot/penpot/issues/10078)); two-call pattern still a safe defensive habit |
-| Cross-page `appendChild`                | ❌ Throws (tested on 2.19.5) | Transfer through a temporary component (see "Move shapes between pages") |
+| Cross-page `appendChild`                | ❌ Throws since 2.17.0 (no-op on ≤ 2.16) | Transfer through a temporary component (see "Move shapes between pages") |
 | Large batch writes                          | ⚠️ Silent timeout/partial | Max ~10 ops per call; verify after                 |
 | `export_shape` HTTP error                   | ⚠️ Unreliable             | Verify structurally; don't rely on export          |
 | Library `fontSize`                          | ⚠️ Must be string         | `"16"` not `16` for library typographies           |
@@ -286,51 +286,82 @@ penpot.openPage(page.id); // or page id string
 
 ### Move shapes between pages
 
-There is no direct API. `targetPage.root.appendChild(shape)` throws
-`Cannot modify a page that is not currently active. Code: :appendChild` on
-Penpot 2.19.5, whether the source or the target page is active (tested with a
-board that contains a nested component copy and with a root-level text).
+There is no direct API. Since Penpot 2.17.0 the plugin API refuses changes to a
+page that is not the active one (plugin API 1.5.0), and `appendChild` checks the
+page of the parent and the page of the child. So `targetPage.root.appendChild(shape)`
+always throws `Cannot modify a page that is not currently active. Code: :appendChild`,
+whichever page is active (observed live on 2.19.5; the same check is in the
+plugin runtime from 2.17.0 through 2.20.2). On Penpot ≤ 2.16.x the same call
+silently did nothing ([#10078](https://github.com/penpot/penpot/issues/10078)).
 Move shapes through a temporary local component instead. It keeps every
 property, and nested component copies stay linked to their library components.
 Keep the page switches in their own calls and pass ids through `storage`.
 
 Before call 1, put the ids of the top-level shapes to move in `storage.moveIds`.
-Move two shapes per batch: call 3 makes four to six writes per shape, and the
-skill keeps a call at about 10 writes.
+Move one shape per batch (at most two plain boards): call 3 makes six to eight
+writes per shape, and the skill keeps a call at about 10 writes.
 
 ```javascript
 // Call 1 (source page active): wrap each top-level shape in a temporary component.
 const page = penpot.currentPage;
-const shapes = (storage.moveIds ?? [])
-  .map((id) => page.getShapeById(id))
-  .filter(Boolean);
+const ids = storage.moveIds ?? [];
+const shapes = ids.map((id) => page.getShapeById(id));
+const missing = ids.filter((id, i) => !shapes[i]);
+if (missing.length > 0) {
+  return { error: "Ids not found on this page", missing };
+}
+const nested = shapes.filter((s) => s.parent?.id !== page.root.id);
+if (nested.length > 0) {
+  return { error: "Move top-level shapes only", ids: nested.map((s) => s.id) };
+}
+// findShape() tests the shape itself first, then its descendants.
 const containsMain = (s) =>
-  s.isComponentMainInstance() ||
   Boolean(penpotUtils.findShape((d) => d.isComponentMainInstance(), s));
 if (shapes.some(containsMain)) {
   // Removing the temporary component in call 6 would delete that main component.
   return { error: "A shape is or contains a main component" };
 }
-storage.transfer = shapes.map((s) => ({
-  sourceId: s.id,
-  name: s.name,
-  wrapped: s.type !== "board", // non-board shapes come back wrapped in a board
-  componentId: penpot.library.local.createComponent([s]).id,
-}));
+// Inside execute_code, root children are in stacking order, bottom first.
+const order = page.root.children.map((c) => c.id);
+storage.transfer = [];
+for (const s of shapes) {
+  const entry = {
+    sourceId: s.id,
+    name: s.name,
+    x: s.x,
+    y: s.y,
+    z: order.indexOf(s.id),
+    // createComponent keeps a lone board as the main. It wraps any other shape,
+    // and a board that is a component copy, in a new board.
+    wrapped: s.type !== "board" || s.isComponentHead(),
+  };
+  entry.componentId = penpot.library.local.createComponent([s]).id;
+  storage.transfer.push(entry); // one by one: a failure keeps the earlier entries
+}
 return storage.transfer;
 ```
 
+If call 1 stops partway, `storage.transfer` lists the components it made. Carry
+on with those entries and move the remaining shapes in a new batch.
+
 ```javascript
 // Call 2: switch to the target page (no writes in this call).
-await penpot.openPage(penpotUtils.getPageByName("Target"));
+const target = penpotUtils.getPageByName("Target");
+if (!target) return { error: "Target page not found" };
+await penpot.openPage(target);
 return penpot.currentPage?.name;
 ```
 
 ```javascript
 // Call 3 (target page active): place a detached copy of each temporary component.
 // Safe to re-run after a partial failure: entries already placed are skipped.
+if (!storage.transfer) {
+  return { error: "storage.transfer is missing: see the recovery note below" };
+}
 const results = [];
-for (const t of storage.transfer ?? []) {
+// Bottom first: inside execute_code, appendChild puts each child on top.
+const queue = [...storage.transfer].sort((a, b) => a.z - b.z);
+for (const t of queue) {
   if (t.newId && penpot.currentPage.getShapeById(t.newId)) {
     results.push({ name: t.name, newId: t.newId, skipped: true });
     continue;
@@ -343,7 +374,8 @@ for (const t of storage.transfer ?? []) {
     continue;
   }
   const copy = component.instance();
-  // Reparent at once: a copy created over an existing board becomes its child.
+  // instance() places the copy at (0, 0). Up to 2.19.x it also nests the copy in
+  // a board that covers (0, 0) (#12086), so reparent it to the page root first.
   penpot.root.appendChild(copy);
   copy.detach();
   let moved = copy;
@@ -353,6 +385,8 @@ for (const t of storage.transfer ?? []) {
     copy.remove();
   }
   moved.name = t.name;
+  moved.x = t.x; // restore the position the shape had on the source page
+  moved.y = t.y;
   t.newId = moved.id;
   results.push({ name: t.name, newId: moved.id });
 }
@@ -360,45 +394,88 @@ return results;
 ```
 
 ```javascript
-// Call 4 (target page active, read-only): verify before removing anything.
+// Call 4 (target page active; reads the design only): verify before removing anything.
 const page = penpot.currentPage;
-return (storage.transfer ?? []).map((t) => {
+if (!storage.transfer) {
+  return { error: "storage.transfer is missing: see the recovery note below" };
+}
+const componentIdOf = (s) => {
+  try {
+    return s.component()?.id ?? null;
+  } catch {
+    return null; // a copy from an unavailable library throws on Penpot ≤ 2.19
+  }
+};
+const report = storage.transfer.map((t) => {
   const s = t.newId ? page.getShapeById(t.newId) : null;
-  return {
-    name: t.name,
-    exists: Boolean(s),
-    atRoot: s?.parent?.id === page.root.id,
-    detached: s ? !s.isComponentInstance() : null,
-  };
+  t.verified =
+    Boolean(s) &&
+    s.parent?.id === page.root.id &&
+    componentIdOf(s) !== t.componentId && // detached from the temporary component
+    Math.abs(s.x - t.x) < 0.5 &&
+    Math.abs(s.y - t.y) < 0.5;
+  return { name: t.name, newId: t.newId ?? null, verified: t.verified };
 });
+const rootOrder = page.root.children.map((c) => c.id);
+const placed = storage.transfer
+  .filter((t) => t.verified)
+  .sort((a, b) => a.z - b.z)
+  .map((t) => rootOrder.indexOf(t.newId));
+const stackingKept = placed.every((v, i) => i === 0 || v > placed[i - 1]);
+return { report, stackingKept };
 ```
+
+If `stackingKept` is `false` (a re-run of call 3 puts the retried shapes on top),
+fix the order with `shape.setParentIndex(index)` before you continue.
 
 ```javascript
 // Call 5: switch back to the source page (no writes in this call).
-await penpot.openPage(penpotUtils.getPageByName("Source"));
+const source = penpotUtils.getPageByName("Source");
+if (!source) return { error: "Source page not found" };
+await penpot.openPage(source);
 return penpot.currentPage?.name;
 ```
 
 ```javascript
-// Call 6 (source page active): remove the temporary components. This also
-// deletes their main instances, the original shapes, which completes the move.
+// Call 6 (source page active): remove the temporary components of the entries
+// verified in call 4. This also deletes their main instances, the original
+// shapes, which completes the move. Unverified entries keep their original.
+if (!storage.transfer) {
+  return { error: "storage.transfer is missing: see the recovery note below" };
+}
 const removed = [];
-for (const t of storage.transfer ?? []) {
+const kept = [];
+for (const t of storage.transfer) {
   const component = penpot.library.local.components.find(
     (c) => c.id === t.componentId,
   );
-  if (component) {
-    component.remove();
-    removed.push(t.name);
+  if (!component) continue; // already removed
+  if (t.verified !== true) {
+    kept.push(t.name);
+    continue;
   }
+  component.remove();
+  removed.push(t.name);
 }
-return removed;
+return { removed, kept };
 ```
 
-The copies keep the original page coordinates; set `x`/`y` afterwards if needed.
-If something goes wrong after call 6, the removed components are listed in
-`penpot.library.local.deletedComponents`, and `component.restore()` brings an
-original back on the source page.
+Recovery:
+
+- `storage` lives in the MCP plugin of the tab, so a reload of the tab or the
+  plugin empties it (on 2.17–2.19 that reload is also the fix after an MCP
+  server restart). Until call 6 runs, nothing is lost: the originals are still
+  on the source page as the main instances of the temporary components, which
+  carry the original shape names. Find them in
+  `penpot.library.local.components`, check the target page for placed copies
+  with the same names, and remove only the components whose copies you verified.
+- After call 6, `penpot.library.local.deletedComponents` lists the removed
+  components, and `component.restore()` brings an original back on the source
+  page. Both need Penpot 2.19.0 or later (plugin API 1.6.0). `component.remove()`
+  itself works on 2.17–2.18, where the types do not declare it yet. On those
+  versions, use Undo in the Penpot tab or restore a version from History.
+- While a transfer is in progress, the temporary components appear in the file's
+  assets. Finish the move before you publish a shared library.
 
 ### idempotent ensurePage helper
 
@@ -847,7 +924,7 @@ shape.strokes = [
 
 ## 9. storage Global: Cross-Call State
 
-The `storage` object persists across all `execute_code` calls within a single MCP session. Use it to share large data structures (design tokens, color palettes, component lists) between calls without re-computing or re-passing them.
+The `storage` object lives in the MCP plugin of the connected tab and persists across `execute_code` calls until that tab or the plugin reloads. Use it to share large data structures (design tokens, color palettes, component lists) between calls without re-computing or re-passing them.
 
 ```javascript
 // ── Call 1: store design system data ──
@@ -859,7 +936,7 @@ return { stored: true, colorCount: Object.keys(DS.colors).length };
 ```javascript
 // ── Call 2+: retrieve from storage ──
 const fallback = { colors: {}, typography: [] };
-const DS = storage.designSystem || fallback; // fallback if session reset
+const DS = storage.designSystem || fallback; // fallback if the plugin reloaded
 const C = DS.colors;
 ```
 
@@ -876,10 +953,10 @@ return { queued: storage.shapesToProcess.length };
 
 ```javascript
 // ── Call B+: drain one item per call — distinguish "queue missing" (storage
-// reset by a server restart) from "queue drained" (every item processed);
+// emptied by a plugin or tab reload) from "queue drained" (every item processed);
 // treating a missing queue as empty would silently report done: true ──
 if (!storage.shapesToProcess) {
-  return { error: "queue state lost (server restart?) — rebuild the queue" };
+  return { error: "queue state lost (plugin or tab reloaded?) — rebuild the queue" };
 }
 const queue = storage.shapesToProcess;
 const processed = storage.processed || [];
@@ -905,7 +982,7 @@ return {
 };
 ```
 
-> **Note:** `storage` is session-scoped — it resets when the MCP server is restarted. Check explicitly for a missing queue instead of defaulting it to empty, and use `|| fallback` for values where empty is a safe default (like `processed`).
+> **Note:** `storage` lives in the MCP plugin of the tab, not on the server: a reload of the tab or the plugin empties it. On 2.17–2.19 that reload is also the fix after an MCP server restart; the 2.20 plugin reconnects by itself and keeps `storage`. Check explicitly for a missing queue instead of defaulting it to empty, and use `|| fallback` for values where empty is a safe default (like `processed`).
 
 ---
 
