@@ -64,7 +64,7 @@ npx -y @penpot/mcp@2.19     # an older self-hosted Penpot: pin its major.minor
 - Click **Connect to MCP server** in plugin UI → keep plugin window open at all times
 - Client URL: `http://localhost:4401/mcp` (no auth; preferred for single-client setups)
 - The legacy `/sse` endpoint is gone since 2.19 (#11846). Stdio-only clients bridge `/mcp` with `mcp-remote` (see Claude Desktop below).
-- Since 2.20 a local (single-user) server accepts only `localhost`, `127.0.0.1` and `[::1]` in the `Host` and `Origin` headers (DNS-rebinding fix, GHSA-q3q6-8jff-p9px). If a client, the plugin or a proxy reaches it under another name, list that hostname in `PENPOT_MCP_ALLOWED_HOSTS`.
+- Since 2.20 a local (single-user) server accepts only `localhost`, `127.0.0.1` and `[::1]` in the `Host` and `Origin` headers (DNS-rebinding fix, GHSA-q3q6-8jff-p9px). If a client, the plugin or a proxy reaches it under another name, set `PENPOT_MCP_ALLOWED_HOSTS` to every hostname that reaches it, loopback names included (comma-separated, no ports, IPv6 in brackets, for example `localhost,127.0.0.1,[::1],penpot.local`): the list replaces the loopback default, and `*` turns the check off.
 
 ### Self-hosted Penpot (Docker)
 
@@ -81,7 +81,7 @@ penpot-mcp:
 - `enable-mcp` is in the stock compose file's `PENPOT_FLAGS`, and the frontend declares `depends_on: penpot-mcp`. Its nginx proxies `/mcp` to that container, so the frontend will not come up while the upstream is missing.
 - The container publishes **no port** — reach it through the frontend: `<PENPOT_PUBLIC_URI>/mcp/stream`, which is `http://localhost:9001/mcp/stream` with the stock compose file. `/mcp/ws` (the plugin's websocket) is served next to it. The frontend's `/mcp/sse` route went away in 2.19 together with the server's SSE transport.
 - **A user token is still required.** The image starts the server as `node index.js --multi-user`, and multi-user forces remote mode, so authentication applies exactly as for hosted remote: generate the key under **Your account → Integrations → MCP Server** and use `http://localhost:9001/mcp/stream?userToken=YOUR_MCP_KEY`. Since 2.20 the server also takes the key as an `Authorization: Bearer YOUR_MCP_KEY` header, and it offers OAuth only when the operator sets `PENPOT_MCP_AUTH_URI` (the stock compose file does not). Without a token the setup looks healthy — the session initialises, the client reports connected and `high_level_overview` answers — but every tool that reaches the plugin fails with `No userToken found in session context. Multi-user mode requires authentication.`
-- **Upgrading an older self-hosted stack:** copy the `penpot-mcp` service into your compose file. Neither `npx @penpot/mcp` nor the old `localhost:4401` endpoint serves this setup.
+- **Upgrading an older self-hosted stack:** copy the `penpot-mcp` service into your compose file and add `enable-mcp` to `PENPOT_FLAGS` (stock files before 2.15.3 lack it): the frontend adds its `/mcp` routes only with that flag, and the backend accepts MCP keys only with it or `enable-access-tokens`. Then recreate the frontend, backend and `penpot-mcp` containers. Neither `npx @penpot/mcp` nor the old `localhost:4401` endpoint serves this setup.
 - Like Remote MCP, the server has no view of your file system, so `import_image` is unavailable — it gates file access on local mode, which multi-user rules out.
 - The `submit_feedback` tool (2.20+) appears only when `PENPOT_MCP_BACKEND_URI` is set on the MCP container. The stock compose file ships it commented out; the backend also needs `PENPOT_MCP_FEEDBACK_EMAIL`.
 - **Pin the image tag** to your Penpot version (e.g. `PENPOT_VERSION=2.20.2`, never `latest`): the compose file at tag 2.20.2 still defaults every Penpot image to `2.18`; the MCP server and its plugin must match Penpot's major.minor, `latest` has pointed at development builds whose nginx crashed without the MCP upstream (observed on a self-hosted stack), and an export can only be restored by the Penpot version that wrote it or a newer one.
@@ -147,7 +147,8 @@ npx -y mcp-remote http://localhost:4401/mcp --allow-http
 - Restart MCP client / reload tools
 - `Error: Already connected to a transport` (servers before 2.15, which shared one MCP server object across client sessions) → close the other MCP client or upgrade. There is no `/sse` fallback on 2.19+.
 - HTTP 403 `… see PENPOT_MCP_ALLOWED_HOSTS` from a local 2.20+ server → the request's `Host` or `Origin` is not
-  `localhost`, `127.0.0.1` or `[::1]`; add the hostname to `PENPOT_MCP_ALLOWED_HOSTS`
+  `localhost`, `127.0.0.1` or `[::1]`; list every hostname you use in `PENPOT_MCP_ALLOWED_HOSTS`, loopback names
+  included (the list replaces the default)
 - `The connected Penpot build is missing Plugin API support that this MCP plugin needs (for example
   penpot.waitForSave)` → the MCP plugin is newer than Penpot (2.20 plugin on an older Penpot); run the
   server and plugin that match Penpot's major.minor
