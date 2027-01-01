@@ -297,14 +297,56 @@ Move shapes through a temporary local component instead. It keeps every
 property, and nested component copies stay linked to their library components.
 Keep the page switches in their own calls and pass ids through `storage`.
 
-Before call 1, put the ids of the top-level shapes to move in `storage.moveIds`.
-Move one shape per batch (at most two plain boards): call 3 makes six to eight
-writes per shape, and the skill keeps a call at about 10 writes.
+Before the first batch, put the ids of all top-level shapes to move in
+`storage.selectionIds` and run call 0 once: it queues them in stacking order,
+bottom first. Each batch then takes the next shape from the front of the queue,
+and its copy lands on top of the copies that earlier batches placed, so the
+stacking order holds across batches. Move one shape per batch (at most two plain
+boards): call 3 makes six to eight writes per shape, and the skill keeps a call
+at about 10 writes.
 
 ```javascript
-// Call 1 (source page active): wrap each top-level shape in a temporary component.
+// Call 0 (source page active, once per move): queue the selection bottom first.
 const page = penpot.currentPage;
-const ids = storage.moveIds ?? [];
+const open = (storage.transfer ?? []).filter((t) =>
+  penpot.library.local.components.some((c) => c.id === t.componentId),
+);
+if (open.length > 0) {
+  // Its temporary components still exist: finish that batch (calls 2-6) first.
+  return {
+    error: "Finish the previous batch first",
+    names: open.map((t) => t.name),
+  };
+}
+const wanted = new Set(storage.selectionIds ?? []);
+// Inside execute_code, root children are in stacking order, bottom first.
+const rootIds = page.root.children.map((c) => c.id);
+storage.moveQueue = rootIds.filter((id) => wanted.has(id));
+storage.movedIds = []; // copies placed by finished batches, bottom first
+storage.transfer = [];
+const notTopLevel = [...wanted].filter((id) => !rootIds.includes(id));
+return { queued: storage.moveQueue.length, notTopLevel };
+```
+
+```javascript
+// Call 1 (source page active): wrap the next shape in a temporary component.
+const BATCH = 1; // at most 2, and only for plain boards
+const page = penpot.currentPage;
+const open = (storage.transfer ?? []).filter((t) =>
+  penpot.library.local.components.some((c) => c.id === t.componentId),
+);
+if (open.length > 0) {
+  // Its temporary components still exist: finish that batch (calls 2-6) first.
+  return {
+    error: "Finish the previous batch first",
+    names: open.map((t) => t.name),
+  };
+}
+if (!storage.moveQueue) {
+  return { error: "storage.moveQueue is missing: run call 0 first" };
+}
+const ids = storage.moveQueue.slice(0, BATCH);
+if (ids.length === 0) return { done: true };
 const shapes = ids.map((id) => page.getShapeById(id));
 const missing = ids.filter((id, i) => !shapes[i]);
 if (missing.length > 0) {
@@ -321,7 +363,6 @@ if (shapes.some(containsMain)) {
   // Removing the temporary component in call 6 would delete that main component.
   return { error: "A shape is or contains a main component" };
 }
-// Inside execute_code, root children are in stacking order, bottom first.
 const order = page.root.children.map((c) => c.id);
 storage.transfer = [];
 for (const s of shapes) {
@@ -341,8 +382,10 @@ for (const s of shapes) {
 return storage.transfer;
 ```
 
-If call 1 stops partway, `storage.transfer` lists the components it made. Carry
-on with those entries and move the remaining shapes in a new batch.
+If call 1 stops partway, `storage.transfer` lists the components it made: carry
+on with calls 2-6 for those entries. The shapes it did not reach stay in the
+queue. If call 1 reports ids that are not found (a shape deleted since call 0),
+remove them from `storage.moveQueue`.
 
 ```javascript
 // Call 2: switch to the target page (no writes in this call).
@@ -354,18 +397,28 @@ return penpot.currentPage?.name;
 
 ```javascript
 // Call 3 (target page active): place a detached copy of each temporary component.
-// Safe to re-run after a partial failure: entries already placed are skipped.
+// Safe to re-run after a partial failure: entries already placed are skipped,
+// and a copy that a failed run left half-placed is removed and placed again.
 if (!storage.transfer) {
   return { error: "storage.transfer is missing: see the recovery note below" };
 }
+const page = penpot.currentPage;
 const results = [];
 // Bottom first: inside execute_code, appendChild puts each child on top.
 const queue = [...storage.transfer].sort((a, b) => a.z - b.z);
 for (const t of queue) {
-  if (t.newId && penpot.currentPage.getShapeById(t.newId)) {
+  if (t.newId && page.getShapeById(t.newId)) {
     results.push({ name: t.name, newId: t.newId, skipped: true });
     continue;
   }
+  for (const id of t.pendingIds ?? []) {
+    const leftover = page.getShapeById(id);
+    if (leftover) {
+      leftover.remove();
+      t.discardedIds = [...(t.discardedIds ?? []), id]; // call 4 checks them
+    }
+  }
+  t.pendingIds = [];
   const component = penpot.library.local.components.find(
     (c) => c.id === t.componentId,
   );
@@ -374,6 +427,7 @@ for (const t of queue) {
     continue;
   }
   const copy = component.instance();
+  t.pendingIds.push(copy.id); // tracked before a later write can fail
   // instance() places the copy at (0, 0). Up to 2.19.x it also nests the copy in
   // a board that covers (0, 0) (#12086), so reparent it to the page root first.
   penpot.root.appendChild(copy);
@@ -381,6 +435,7 @@ for (const t of queue) {
   let moved = copy;
   if (t.wrapped) {
     moved = copy.children[0];
+    t.pendingIds.push(moved.id);
     penpot.root.appendChild(moved);
     copy.remove();
   }
@@ -388,6 +443,7 @@ for (const t of queue) {
   moved.x = t.x; // restore the position the shape had on the source page
   moved.y = t.y;
   t.newId = moved.id;
+  t.pendingIds = [];
   results.push({ name: t.name, newId: moved.id });
 }
 return results;
@@ -408,25 +464,33 @@ const componentIdOf = (s) => {
 };
 const report = storage.transfer.map((t) => {
   const s = t.newId ? page.getShapeById(t.newId) : null;
+  // remove() is best-effort across calls: the copies call 3 discarded must be gone.
+  const leftovers = (t.discardedIds ?? []).filter((id) => page.getShapeById(id));
   t.verified =
     Boolean(s) &&
+    leftovers.length === 0 &&
     s.parent?.id === page.root.id &&
     componentIdOf(s) !== t.componentId && // detached from the temporary component
     Math.abs(s.x - t.x) < 0.5 &&
     Math.abs(s.y - t.y) < 0.5;
-  return { name: t.name, newId: t.newId ?? null, verified: t.verified };
+  return { name: t.name, newId: t.newId ?? null, verified: t.verified, leftovers };
 });
+// Compare every copy moved so far: earlier batches must stay below this one.
 const rootOrder = page.root.children.map((c) => c.id);
-const placed = storage.transfer
+const current = storage.transfer
   .filter((t) => t.verified)
   .sort((a, b) => a.z - b.z)
-  .map((t) => rootOrder.indexOf(t.newId));
+  .map((t) => t.newId);
+const placed = [...(storage.movedIds ?? []), ...current]
+  .map((id) => rootOrder.indexOf(id))
+  .filter((i) => i >= 0);
 const stackingKept = placed.every((v, i) => i === 0 || v > placed[i - 1]);
 return { report, stackingKept };
 ```
 
 If `stackingKept` is `false` (a re-run of call 3 puts the retried shapes on top),
-fix the order with `shape.setParentIndex(index)` before you continue.
+fix the order with `shape.setParentIndex(index)` before you continue. If an
+entry lists `leftovers`, remove those shapes and run call 4 again.
 
 ```javascript
 // Call 5: switch back to the source page (no writes in this call).
@@ -438,26 +502,38 @@ return penpot.currentPage?.name;
 
 ```javascript
 // Call 6 (source page active): remove the temporary components of the entries
-// verified in call 4. This also deletes their main instances, the original
-// shapes, which completes the move. Unverified entries keep their original.
+// verified in call 4 whose copy is still on the target page. This also deletes
+// their main instances, the original shapes, which completes the move.
+// Unverified entries keep their original.
 if (!storage.transfer) {
   return { error: "storage.transfer is missing: see the recovery note below" };
 }
+const target = penpotUtils.getPageByName("Target");
+if (!target) return { error: "Target page not found" };
 const removed = [];
 const kept = [];
-for (const t of storage.transfer) {
+for (const t of [...storage.transfer].sort((a, b) => a.z - b.z)) {
   const component = penpot.library.local.components.find(
     (c) => c.id === t.componentId,
   );
   if (!component) continue; // already removed
-  if (t.verified !== true) {
+  // Reads work on an inactive page: check that the copy still exists.
+  const copy = t.newId ? target.getShapeById(t.newId) : null;
+  if (t.verified !== true || !copy) {
     kept.push(t.name);
     continue;
   }
   component.remove();
-  removed.push(t.name);
+  removed.push(t);
 }
-return { removed, kept };
+storage.movedIds = [...(storage.movedIds ?? []), ...removed.map((t) => t.newId)];
+const done = new Set(removed.map((t) => t.sourceId));
+storage.moveQueue = (storage.moveQueue ?? []).filter((id) => !done.has(id));
+return {
+  removed: removed.map((t) => t.name),
+  kept,
+  remaining: storage.moveQueue.length,
+};
 ```
 
 Recovery:
@@ -469,6 +545,9 @@ Recovery:
   carry the original shape names. Find them in
   `penpot.library.local.components`, check the target page for placed copies
   with the same names, and remove only the components whose copies you verified.
+  If `storage` is lost between batches, put the ids of the shapes still on the
+  source page in `storage.selectionIds` and run call 0 again; call 4 then checks
+  the stacking of the new batches only.
 - After call 6, `penpot.library.local.deletedComponents` lists the removed
   components, and `component.restore()` brings an original back on the source
   page. Both need Penpot 2.19.0 or later (plugin API 1.6.0). `component.remove()`
