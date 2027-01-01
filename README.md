@@ -11,12 +11,12 @@
 
 ## Compatible AI agents
 
-Works with any MCP-compatible client: **Claude Code**, **Cursor**, **VS Code / Copilot**, **Codex / OpenCode**, **Amp**, **Cline**, **Windsurf**, **Claude Desktop** (via `mcp-remote`), and any agent supporting HTTP or SSE MCP transport.
+Works with any MCP-compatible client: **Claude Code**, **Cursor**, **VS Code / Copilot**, **Codex / OpenCode**, **Amp**, **Cline**, **Windsurf**, **Claude Desktop** (via `mcp-remote`), and any agent that speaks Streamable HTTP (the server dropped the legacy SSE transport in Penpot 2.19).
 
 ## What this skill covers
 
-- **Remote & local MCP setup** — up-to-date configs for all major MCP clients; Remote MCP recommended for most users; `/sse` fallback guidance for local transport conflicts
-- **All 5 MCP tools** — `execute_code`, `high_level_overview`, `penpot_api_info`, `export_shape`, `import_image`
+- **Remote, self-hosted & local MCP setup** — up-to-date configs for all major MCP clients; Remote MCP recommended for most users; self-hosted Docker (the `penpot-mcp` container) reached at `/mcp/stream` behind the frontend; `penpotMgmt` (2.20+) and backend RPC for file-level work
+- **All MCP tools** — `execute_code`, `high_level_overview`, `penpot_api_info`, `export_shape`, `import_image` (local only), `submit_feedback` (2.20+, when the server is configured for it)
 - **Penpot JS API patterns** — `penpotUtils` reference, read-only property gotchas, flex ordering quirks, board positioning, CSS export, plugin data API, community plugin boundaries
 - **Font & typography constraints** — installed variant detection, library vs. layer fontSize types, stale `fontId` limitation
 - **Write safety rules** — batch size limits (~10 ops/call), page-switch two-call pattern, structural verification over export
@@ -53,7 +53,8 @@ penpot-mcp/
     ├── penpot-api-patterns.md              ← JS API, gotchas, fonts, interactions, animations
     ├── prototyping-workflows.md            ← Flows, overlays, audit, lo-fi→hi-fi
     ├── design-system-workflows.md          ← Build, audit, migrate, manage
-    └── design-to-code-workflows.md         ← HTML/CSS, React, tokens, assets
+    ├── design-to-code-workflows.md         ← HTML/CSS, React, tokens, assets
+    └── field-notes.md                      ← Live-verified pitfalls (self-hosted 2.17–2.19)
 ```
 
 `SKILL.md` is light enough to always stay in context. Reference files are loaded on demand for the relevant task.
@@ -65,7 +66,7 @@ Built directly from the [official Penpot MCP documentation](https://help.penpot.
 Key differences:
 
 - ✅ Covers **Remote MCP** and all major MCP client configs (Cursor, Claude Code, VS Code, Codex, Claude Desktop)
-- ✅ `npx @penpot/mcp@stable` — not the outdated `git clone` approach
+- ✅ `npx -y @penpot/mcp@latest` (the current release; pin the major.minor for an older self-hosted Penpot) — not the outdated `git clone` approach
 - ✅ Correct VS Code config: `.vscode/mcp.json` with a top-level `servers` object
 - ✅ Full **interactions & animations** API (`addInteraction`, all triggers/actions/animations)
 - ✅ **Font/typography constraints** from real-world production use
